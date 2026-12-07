@@ -1,49 +1,90 @@
 name: Build Fast Client APK
-on: workflow_dispatch
+
+on:
+  workflow_dispatch:
+
 jobs:
   build:
     runs-on: ubuntu-latest
+
     steps:
-      - uses: actions/checkout@v4
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
       - name: Extract project
         run: |
           ZIP=$(ls -S *.zip | head -n1)
           echo "Using: $ZIP"
           unzip -o "$ZIP" -x '.github/*' -d .
+
       - name: Fetch native submodules
         run: |
           if [ -z "$(ls -A app/src/main/cpp/preloader 2>/dev/null)" ]; then
             rm -rf app/src/main/cpp/preloader
             git clone --depth 1 --recursive https://github.com/LiteLDev/preloader-android app/src/main/cpp/preloader
           fi
+
           if [ -z "$(ls -A app/src/main/cpp/libHttpClient 2>/dev/null)" ]; then
             rm -rf app/src/main/cpp/libHttpClient
             git clone --depth 1 --recursive https://github.com/microsoft/libHttpClient app/src/main/cpp/libHttpClient
           fi
+
+      - name: Restore missing Zstandard CMake files
+        run: |
+          ZSTD_DIR="app/src/main/cpp/worldtools/vendor/zstd"
+
+          if [ ! -f "$ZSTD_DIR/build/cmake/CMakeLists.txt" ]; then
+            echo "Zstandard CMake files missing. Restoring..."
+
+            git clone --depth 1 https://github.com/facebook/zstd.git /tmp/zstd-upstream
+
+            mkdir -p "$ZSTD_DIR/build"
+
+            cp -a /tmp/zstd-upstream/build/cmake "$ZSTD_DIR/build/"
+          fi
+
+          test -f "$ZSTD_DIR/build/cmake/CMakeLists.txt"
+
+          echo "Zstandard CMake files are ready."
+
       - name: Firebase placeholder
         run: |
           echo '{"project_info":{"project_number":"000000000000","project_id":"ci-placeholder","storage_bucket":"ci-placeholder.appspot.com"},"client":[{"client_info":{"mobilesdk_app_id":"1:000000000000:android:0000000000000000000000","android_client_info":{"package_name":"org.levimc.launcher"}},"oauth_client":[],"api_key":[{"current_key":"AIzaSyCIOnlyPlaceholderKey"}],"services":{"appinvite_service":{"other_platform_oauth_client":[]}}}],"configuration_version":"1"}' > app/google-services.json
-      - uses: actions/setup-java@v4
+
+      - name: Setup Java
+        uses: actions/setup-java@v4
         with:
           java-version: "21"
           distribution: temurin
+
       - name: Android SDK licenses
         run: |
           export PATH="$ANDROID_HOME/cmdline-tools/latest/bin:$PATH"
           yes | sdkmanager --licenses > /dev/null || true
           sdkmanager "platforms;android-36" "build-tools;36.0.0" "build-tools;35.0.0" > /dev/null || true
-      - uses: xmake-io/github-action-setup-xmake@v1
+
+      - name: Setup xmake
+        uses: xmake-io/github-action-setup-xmake@v1
         with:
           xmake-version: "2.9.9"
-      - uses: nttld/setup-ndk@v1
+
+      - name: Setup Android NDK
+        uses: nttld/setup-ndk@v1
         with:
           ndk-version: r28c
           link-to-sdk: true
-      - run: |
+
+      - name: Build APK
+        run: |
           echo "curseforge.api_key=" >> local.properties
+          echo "discord.application_id=1579356565608206438" >> local.properties
+
           chmod +x ./gradlew
+
           ./gradlew assembleDebug --stacktrace
-      - uses: actions/upload-artifact@v4
+
+      - name: Upload APK
+        uses: actions/upload-artifact@v4
         with:
-          name: Fast-Client-apk
+          name: Fast-Client-RPC-apk
           path: app/build/outputs/apk/debug/*.apk
